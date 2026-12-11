@@ -32,8 +32,31 @@
 
 namespace dpp {
 
+namespace {
+
+/* Discord's voice endpoint can be "host", "host:port" or "host:port/path". */
+std::string voice_endpoint_host(const std::string& endpoint) {
+	return endpoint.substr(0, endpoint.find_first_of(":/"));
+}
+
+std::string voice_endpoint_port(const std::string& endpoint) {
+	size_t colon = endpoint.find(':');
+	size_t slash = endpoint.find('/');
+	if (colon == std::string::npos || (slash != std::string::npos && slash < colon)) {
+		return "443";
+	}
+	return endpoint.substr(colon + 1, slash == std::string::npos ? std::string::npos : slash - colon - 1);
+}
+
+std::string voice_endpoint_path(const std::string& endpoint) {
+	size_t slash = endpoint.find('/');
+	return slash == std::string::npos ? "/" : endpoint.substr(slash);
+}
+
+}
+
 discord_voice_client::discord_voice_client(dpp::cluster* _cluster, full_reconnection_callback_t _reconnection_callback, snowflake _channel_id, snowflake _server_id, const std::string &_token, const std::string &_session_id, const std::string &_host, bool enable_dave)
-	: websocket_client(_cluster, _host.substr(0, _host.find(':')), _host.substr(_host.find(':') + 1, _host.length()), "/?v=" + std::to_string(voice_protocol_version), OP_TEXT),
+	: websocket_client(_cluster, voice_endpoint_host(_host), voice_endpoint_port(_host), voice_endpoint_path(_host) + "?v=" + std::to_string(voice_protocol_version), OP_TEXT),
 	connect_time(0),
 	mixer(std::make_unique<audio_mixer>()),
 	port(0),
