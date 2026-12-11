@@ -182,7 +182,11 @@ bool websocket_client::handle_buffer(std::string& buffer)
 			log(ll_warning, "Received unhandled code: " + status[1]);
 			return false;
 		}
-	} else if (state == CONNECTED) {
+	}
+	/* Not "else": the server's first frame (e.g. voice Hello) can arrive in the
+	 * same read as the 101 response, and nothing else is sent until we answer it.
+	 */
+	if (state == CONNECTED) {
 		/* Process packets until we can't (buffer will erase data until parseheader returns false) */
 		try {
 			while (this->parseheader(buffer)) { }
