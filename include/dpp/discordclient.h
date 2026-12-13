@@ -335,6 +335,12 @@ private:
 	time_t connect_time;
 
 	/**
+	 * @brief When the websocket opened while we are still waiting for READY or
+	 * RESUMED, or 0. Used to give up on a login Discord never answers.
+	 */
+	time_t login_wait_start{0};
+
+	/**
 	 * @brief Time last ping sent to websocket, in fractional seconds
 	 */
 	double ping_start;

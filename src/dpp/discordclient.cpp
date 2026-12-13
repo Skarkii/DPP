@@ -218,13 +218,16 @@ bool discord_client::handle_frame(const std::string &buffer, ws_opcode opcode)
 
 		switch (op) {
 			case ft_invalid_session:
-				/* Reset session state and fall through to ft_hello */
-				op = ft_hello;
-				log(dpp::ll_debug, "Failed to resume session " + sessionid + ", will reidentify");
+				/* Discord asks clients to wait 1-5 seconds before identifying again;
+				 * an immediate identify can go unanswered, leaving the shard stuck.
+				 * Drop the session and reconnect: the reconnect interval provides
+				 * the wait, and the new connection identifies from scratch.
+				 */
+				log(dpp::ll_info, "Session " + sessionid + " was invalidated by Discord, reconnecting with a new session");
 				this->sessionid.clear();
 				this->last_seq = 0;
-				/* No break here, falls through to state ft_hello to cause a re-identify */
-				[[fallthrough]];
+				message_queue.clear();
+				throw dpp::connection_exception("Session invalidated");
 			case ft_hello: {
 				/* Need to check carefully for the existence of this before we try to access it! */
 				auto d = j.find("d");
@@ -413,17 +416,40 @@ void discord_client::one_second_timer()
 {
 	websocket_client::one_second_timer();
 
+	/* The websocket is open but Discord hasn't answered our IDENTIFY/RESUME with
+	 * READY/RESUMED. Heartbeats only start once we're connected, so without this
+	 * a login that never gets an answer would leave the shard stuck forever.
+	 */
+	constexpr time_t login_timeout_seconds = 30;
+	if (this->get_state() == CONNECTED && !this->ready) {
+		if (login_wait_start == 0) {
+			login_wait_start = time(nullptr);
+		} else if (time(nullptr) - login_wait_start > login_timeout_seconds) {
+			log(dpp::ll_warning, "No READY or RESUMED from Discord within " + std::to_string(login_timeout_seconds) + " seconds on shard " + std::to_string(shard_id) + ", reconnecting");
+			login_wait_start = 0;
+			message_queue.clear();
+			/* close(), not close_socket(sfd): closing the fd directly bypasses the
+			 * socket engine, so on_disconnect() never runs and no reconnect is queued.
+			 */
+			this->close();
+			return;
+		}
+	} else {
+		login_wait_start = 0;
+	}
+
 	/* This all only triggers if we are connected (have completed websocket, and received READY or RESUMED) */
 	if (this->is_connected()) {
 
 		/* If we stopped getting heartbeat acknowledgements, this means the connections is dead.
 		 * This can happen to TCP connections which is why we have heartbeats in the first place.
-		 * Miss two ACKS, forces a reconnection.
+		 * Miss two ACKS, forces a reconnection. heartbeat_interval is in milliseconds.
 		 */
-		if ((time(nullptr) - this->last_heartbeat_ack) > heartbeat_interval * 2) {
+		if ((time(nullptr) - this->last_heartbeat_ack) > static_cast<time_t>(heartbeat_interval / 1000) * 2) {
 			log(dpp::ll_warning, "Missed heartbeat ACK, forcing reconnection to session " + sessionid);
 			message_queue.clear();
-			close_socket(sfd);
+			/* See above: close() so that a reconnect actually gets queued. */
+			this->close();
 			return;
 		}
 
